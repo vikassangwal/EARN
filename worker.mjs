@@ -1,7 +1,14 @@
 export default {async fetch(r,env){
 const u=new URL(r.url),h=r.headers,uid=h.get('oai-authenticated-user-id'),admin=!!(uid&&env.OWNER_EMAIL&&h.get('oai-authenticated-user-email')?.toLowerCase()===env.OWNER_EMAIL.toLowerCase())
-const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}
+const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}
 const send=(v,status=200)=>Response.json(v,{status,headers})
+if(u.pathname==='/local-ai.js'&&r.method==='GET'){
+  // Isolate model downloads from the rest of the dashboard.
+  const cdn='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/'
+  return new Response(localAI,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8',
+    'Content-Security-Policy':"default-src 'none'; script-src 'wasm-unsafe-eval' "+cdn+" blob:; connect-src "+cdn+" https://huggingface.co https://*.hf.co https://*.huggingface.co; worker-src 'none'; base-uri 'none'"}})
+}
+if(u.pathname==='/admin/drafts')return admin?draftsApi(r,env.DB,u,send):send({},403)
 if(['/admin/ai','/admin/briefs','/studio.js'].includes(u.pathname)){
 if(!uid&&u.pathname==='/admin/ai')return Response.redirect(u.origin+'/signin-with-chatgpt?return_to=%2Fadmin%2Fai',302)
 if(!admin||r.method!=='GET')return send({},403)
@@ -13,7 +20,7 @@ for(const row of (await env.DB.prepare("SELECT id,msg FROM inbox WHERE subject='
 try{let {title,cat,pay,info}=JSON.parse(row.msg);if(title&&info)pending.push({key:'brief-'+row.id,title,cat,pay,info})}catch{}
 }
 await ensureTasks(env)
-const tasks=(await env.DB.prepare("SELECT 'task-' || id AS key,title,brief AS info FROM tasks ORDER BY id DESC LIMIT 200").all()).results
+const tasks=(await env.DB.prepare("SELECT 'task-' || id AS key,title,brief AS info,rev FROM tasks ORDER BY id DESC LIMIT 200").all()).results
 return send({jobs,pending,tasks})
 }catch{return send({},503)}
 }

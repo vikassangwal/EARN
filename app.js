@@ -90,7 +90,7 @@ function panel(){
 show('Admin dashboard','')
 let recent=state.inbox.filter(x=>x.created>Date.now()-604800000)
 body.insertAdjacentHTML('beforeend','<div class="counts">'+state.jobs.length+' live · '+state.inbox.filter(x=>x.subject==='Project for review').length+' waiting for review · '+recent.length+' submissions in 7 days · '+recent.filter(x=>x.subject.startsWith('Application #')).length+' applications in 7 days<br>Based on the latest 200 retained submissions.</div>')
-button(body,'＋ New project',()=>editor(),'dark');button(body,'AI workspace',()=>location.assign('/admin/ai'),'thread-ai');button(body,'Work board',()=>workBoard());metrics()
+button(body,'＋ New project',()=>editor(),'dark');button(body,'AI workspace',()=>location.assign('/admin/ai'),'thread-ai');button(body,'AI drafts',()=>location.assign('/admin/ai#drafts'),'thread-ai');button(body,'Work board',()=>workBoard());metrics()
 for(let [name,rows,action] of [['Inbox',state.inbox,'clear'],['Published projects',state.jobs,'remove']]){
 body.insertAdjacentHTML('beforeend','<h3>'+name+' ('+rows.length+')</h3>')
 for(let j of rows){let item=document.createElement('div'),p=document.createElement('p');p.textContent=j.title?'#'+j.id+' · '+j.title:[j.subject,new Date(j.created).toLocaleString('en-GB'),j.name,j.email,j.msg].join('\n');let draft

@@ -7,6 +7,6 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node test.mjs"
+    "test": "node build.mjs && node test.mjs && node test-studio.mjs"
   }
 }

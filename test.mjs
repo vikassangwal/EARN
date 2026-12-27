@@ -112,7 +112,7 @@ const assignment={action:'assign',title:'Demo',worker:workerAccount,client:clien
 assert.equal((await board(workerAccount,0,assignment)).status,403)
 assert.equal((await board('a',0,assignment)).status,200)
 const boardBriefs=await (await access('admin/briefs','a')).json()
-assert.deepEqual(boardBriefs.tasks,[{key:'task-1',title:'Demo',info:'Private notes'}])
+assert.deepEqual(boardBriefs.tasks,[{key:'task-1',title:'Demo',info:'Private notes',rev:1}])
 assert.equal((await access('admin/briefs',workerAccount)).status,403)
 assert.equal((await access('admin/ai',clientAccount)).status,403)
 assert.equal((await access('studio.js',workerAccount)).status,403)
@@ -143,3 +143,35 @@ assert.equal((await board('a',1,{action:'delete',rev:5})).status,200)
 assert.equal(files.size,0)
 console.log('Assignment, files, revisions, permissions, delivery & cleanup passed')
 
+
+async function aiCall(email,body,origin='https://a.test'){
+  const headers={'X-BriefHarbor':'draft','Content-Type':'application/json',Origin:origin}
+  if(email)Object.assign(headers,{'oai-authenticated-user-id':email,'oai-authenticated-user-email':email})
+  const data=body&&JSON.stringify(body)
+  if(data)headers['Content-Length']=String(Buffer.byteLength(data))
+  return worker.fetch(new Request('https://a.test/admin/drafts',{headers,method:data?'POST':'GET',body:data}),env)
+}
+const sample={id:crypto.randomUUID(),project:'task-2',engine:'smol',answer:'A private draft',title:'Demo',taskrev:1}
+assert.equal((await board('a',0,assignment)).status,200)
+assert.equal((await aiCall('')).status,403)
+assert.equal((await aiCall(workerAccount,sample)).status,403)
+assert.equal((await aiCall('a',sample,'https://another.test')).status,403)
+assert.equal((await aiCall('a',{...sample,engine:'unsupported'})).status,400)
+assert.equal((await aiCall('a',sample)).status,200)
+assert.equal((await aiCall('a',sample)).status,200)
+const drafts=(await (await aiCall('a')).json()).drafts
+assert.equal(drafts.length,1)
+assert.equal(drafts[0].answer,sample.answer)
+assert.equal((await aiCall(clientAccount)).status,403)
+assert.equal((await getBoard(workerAccount))[0].result,'')
+assert.deepEqual(await getBoard(clientAccount),[])
+const promote={action:'draft',draft:sample.id,rev:1}
+assert.equal((await board(workerAccount,2,promote)).status,403)
+assert.equal((await board('a',2,promote)).status,200)
+assert.equal((await board('a',2,promote)).status,409)
+assert.equal((await getBoard('a'))[0].stage,'In review')
+assert.equal((await getBoard('a'))[0].result,sample.answer)
+assert.deepEqual(await getBoard(clientAccount),[])
+assert.equal((await aiCall('a',{id:sample.id,delete:true})).status,200)
+assert.deepEqual((await (await aiCall('a')).json()).drafts,[])
+console.log('Private AI drafts, retry, revision checks and approval boundary passed')

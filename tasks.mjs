@@ -46,6 +46,11 @@ if(worker===client||![worker,client].every(x=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
 const title=value('title',100),brief=value('brief',3000)
 key=await save()
 query=q('INSERT INTO tasks(worker,client,title,brief,source) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM tasks)<200',worker,client,title,brief,key)
+}else if(admin&&task&&action==='draft'){
+if(!['Assigned','Changes requested'].includes(task.stage)||task.asset)return send({},409)
+const draft=await one('SELECT answer FROM ai_drafts WHERE id=? AND project=? AND taskrev=?',value('draft',36),'task-'+id,rev)
+if(!draft)return send({},404)
+query=q("UPDATE tasks SET result=?,stage='In review',rev=rev+1 WHERE id=? AND rev=?",draft.answer,id,rev)
 }else if(task&&(staff||admin)&&action==='submit'&&['Assigned','Changes requested'].includes(task.stage)){
 const result=value('result',4000,true)
 key=await save()

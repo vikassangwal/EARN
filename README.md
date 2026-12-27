@@ -9,9 +9,10 @@ Use Node.js 24 or newer. No npm dependencies are required.
 ```sh
 node build.mjs
 node test.mjs
+node test-studio.mjs
 ```
 
-The tests use an in-memory SQLite database and mock object storage. They never contact clients or write production data.
+The tests use an in-memory SQLite database and mock object storage. The UI test simulates both model engines and a failed network save. It does not measure model quality or browser compatibility. They never contact clients or write production data.
 
 ## Hosting
 
@@ -27,3 +28,12 @@ Requests rely on identity headers supplied and sanitized by the Sites gateway. N
 4. Open `/admin/ai` as the owner to prepare project briefs. Check for confidential content before sharing.
 
 This repository is a source snapshot. A GitHub push does not update a hosted Sites deployment.
+
+## Automatic text drafts
+
+In **Admin → AI workspace → Run on device**, select a project or type a brief. Pick a local engine and choose **Generate & save to admin**. Keep the page open while it runs. The generated answer is saved to **Admin → AI drafts**. The owner can send a linked task draft into review. The client only sees it after the separate approval step.
+
+- The small English model uses [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) via Transformers.js in a browser worker. Allow roughly 145 MB for initial downloads and additional runtime memory. Downloads use Hugging Face and jsDelivr. A metered connection can incur data charges. The model can make mistakes and is best suited to short requests.
+- The browser model uses the built-in LanguageModel API when available. Some browsers require a separate model download. Model and language support depend on the browser.
+- No hosted inference key or paid API is used. The device runs text inference. The admin saves the result and project metadata on the server. Only the latest 50 drafts are retained. Retry a failed save before closing the tab.
+- ChatGPT, Gemini's website, Antigravity and Claude are still manual links. This code does not automate provider logins, submit files, or run unattended after the tab closes.

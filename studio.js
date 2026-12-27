@@ -77,7 +77,7 @@ async function init(){
     addGroup('Awaiting review',data.pending)
     addGroup('Published',data.jobs)
     const key=new URLSearchParams(location.search).get('project')
-    if(projects.has(key)&&!edited){picker.value=key;fill()}
+    if(projects.has(key)&&!edited&&!active){picker.value=key;fill()}
     else if(key&&!projects.has(key))statusBox.textContent='This project is unavailable. Choose another or paste a brief.'
     else if(!projects.size)statusBox.textContent='No projects yet. Write a custom brief or add a project in Admin.'
   }catch{statusBox.textContent='Could not load projects. Sign in as the owner and refresh.'}
@@ -103,3 +103,170 @@ async function copy(open){
 get('copy').onclick=()=>copy(false)
 get('open').onclick=()=>copy(true)
 init()
+
+// One-click, on-device drafts with a private owner inbox.
+const engine=get('engine'), runButton=get('run'), stopButton=get('stop'), progress=get('progress')
+let active=null, unsaved=null, runtime=null
+function setMode(auto){
+  get('automation').hidden=!auto
+  get('external').hidden=auto
+  get('externalActions').hidden=auto
+  get('autoTab').setAttribute('aria-pressed',String(auto))
+  get('externalTab').setAttribute('aria-pressed',String(!auto))
+  get('status').hidden=auto
+  manual.hidden=true
+  get('intro').textContent=auto?'Choose a brief and generate a private text draft for review.':'These external tools require manual handoff. No paid API is connected.'
+  get('autoActions').hidden=!auto
+}
+get('autoTab').onclick=()=>setMode(true)
+get('externalTab').onclick=()=>setMode(false)
+setMode(true)
+function engineInfo(){
+  get('modelNote').textContent=engine.value==='smol'
+    ?'Small English model for short drafts. First use downloads about 145 MB from Hugging Face and jsDelivr. Use unmetered Wi-Fi. Results can contain mistakes.'
+    :'Uses your browser’s installed text model, such as Gemini Nano in supported Chrome versions. Your browser may need a large initial download.'
+}
+engine.onchange=engineInfo
+engineInfo()
+async function detect(){
+  try {
+    const availability=await globalThis.LanguageModel?.availability()
+    if(['available','downloadable','downloading'].includes(availability)){
+      engine.options[0].disabled=false
+      engine.options[0].textContent=availability==='available'?'Built-in browser AI':'Built-in browser AI · download required'
+      if(availability==='available'&&!active&&document.activeElement!==engine)engine.value='browser'
+      engineInfo()
+    }
+  }catch{}
+}
+function stop(){
+  if(!active)return
+  active.abort()
+  runtime?.terminate()
+  runtime=null
+}
+stopButton.onclick=stop
+function generateSmall(prompt,signal){
+  return new Promise((resolve,reject)=>{
+    runtime??=new Worker('/local-ai.js',{type:'module',credentials:'omit'})
+    const fail=message=>{runtime?.terminate();runtime=null;reject(Error(message))}
+    signal.addEventListener('abort',()=>fail('Generation stopped.'),{once:true})
+    runtime.onerror=()=>fail('The local AI worker could not start. Try a current desktop browser.')
+    runtime.onmessage=({data})=>{
+      if(data.error)fail(data.error)
+      else if(data.status)progress.textContent=data.status
+      else resolve(data.answer)
+    }
+    runtime.postMessage({prompt})
+  })
+}
+async function generateBrowser(prompt,signal){
+  const session=await LanguageModel.create({signal,monitor(m){
+    m.addEventListener('downloadprogress',e=>progress.textContent='Downloading browser model · '+Math.round(100*e.loaded)+'%')
+  }})
+  try{
+    progress.textContent='Writing with your browser’s local model…'
+    return await session.prompt(prompt,{signal})
+  }finally{session.destroy()}
+}
+async function drafts(data){
+  const r=await fetch('/admin/drafts',data?{method:'POST',headers:{'X-BriefHarbor':'draft','Content-Type':'application/json'},body:JSON.stringify(data)}:{})
+  if(!r.ok)throw Error('Could not access saved drafts. Check your admin session.')
+  return r.json()
+}
+async function saveResult(){
+  if(!unsaved)return
+  get('retry').disabled=true
+  try{
+    await drafts(unsaved)
+    unsaved=null
+    get('retry').hidden=true
+    progress.textContent='Saved to Admin · AI drafts. Review before using.'
+    await refreshDrafts()
+  }catch{
+    progress.textContent='Draft ready but not saved. Keep this tab open and retry.'
+    get('retry').hidden=false
+  }finally{get('retry').disabled=false}
+}
+get('retry').onclick=async()=>{await saveResult();runButton.disabled=!!unsaved}
+runButton.onclick=async()=>{
+  if(active||unsaved)return
+  const text=brief.value.trim()
+  if(!text||text===prefix.trim()){progress.textContent='Enter a task or choose a project first.';brief.focus();return}
+  if(engine.value==='browser' && engine.options[0].textContent.includes('download') && !confirm('Your browser may download several GB. Continue only on an unmetered connection with enough free storage.'))return
+  if(engine.value==='smol'&&!runtime&&!confirm('Load SmolLM2 on this device? The first download uses about 145 MB. Continue only on an unmetered connection.'))return
+  if(text.length>(engine.value==='smol'?2600:6000)){progress.textContent='Shorten this brief for the selected model.';return}
+  const project=projects.get(picker.value)
+  const record={id:crypto.randomUUID(),project:project?.key||'custom',title:project?.title||'Custom draft',taskrev:project?.rev||0,engine:engine.value}
+  active=new AbortController()
+  const {signal}=active
+  const inputs=[picker,task,brief,engine,runButton,get('externalTab')]
+  inputs.forEach(el=>el.disabled=true)
+  stopButton.hidden=false
+  get('current').hidden=true
+  progress.textContent='Preparing on-device AI. Keep this tab open…'
+  try{
+    const response=await (record.engine==='smol'?generateSmall:generateBrowser)(text,signal)
+    if(signal.aborted)return
+    if(!response?.trim())throw Error('No text returned. Try a shorter request.')
+    stopButton.hidden=true
+    get('current').hidden=false
+    get('current').textContent=response
+    if(response.length>15000){progress.textContent='This draft is too long to save. Download it before leaving.';return}
+    unsaved={...record,answer:response}
+    progress.textContent='Saving to your private admin inbox…'
+    await saveResult()
+  }catch(e){
+    progress.textContent=signal.aborted?'Generation stopped.':(record.engine==='smol'?e.message:'Browser AI is unavailable. Try the small English model.')
+  }finally{
+    active=null
+    inputs.forEach(el=>el.disabled=false)
+    stopButton.hidden=true
+    runButton.disabled=!!unsaved
+  }
+}
+function downloadText(value){
+  const url=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'}))
+  const a=document.createElement('a')
+  a.href=url;a.download='BriefHarbor-draft.txt';a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+function control(el,label,onclick){
+  const b=document.createElement('button');b.textContent=label;b.onclick=onclick;el.append(b);return b
+}
+async function refreshDrafts(){
+  const box=get('history')
+  try{
+    const data=await drafts()
+    box.replaceChildren()
+    if(!data.drafts.length)box.textContent='Your first saved result will appear here.'
+    for(const draft of data.drafts){
+      const item=document.createElement('details'),title=document.createElement('summary'),content=document.createElement('pre')
+      title.textContent=draft.title+' · '+(draft.engine==='smol'?'SmolLM2':'Browser AI')+' · '+new Date(draft.created).toLocaleString()
+      content.textContent=draft.answer
+      item.append(title,content)
+      control(item,'Download',()=>downloadText(draft.answer))
+      if(draft.project.startsWith('task-')&&draft.taskrev){
+        const send=control(item,'Send to work board for review',async()=>{
+          send.disabled=true
+          const note=document.createElement('p');item.append(note)
+          try{
+            const payload=new FormData()
+            payload.set('action','draft');payload.set('draft',draft.id);payload.set('rev',draft.taskrev)
+            const result=await fetch('/api?work='+draft.project.slice(5),{method:'POST',headers:{'X-Kaam':'1'},body:payload})
+            note.textContent=result.ok?'Added for review. The client cannot see this draft.':'The task changed, has an attachment or is no longer open for drafts.'
+          }catch{send.disabled=false;note.textContent='Check the work board before retrying.'}
+        })
+      }
+      control(item,'Delete',async()=>{
+        if(!confirm('Delete this saved AI draft?'))return
+        try{await drafts({id:draft.id,delete:true});await refreshDrafts()}catch(e){progress.textContent=e.message}
+      })
+      box.append(item)
+    }
+  }catch(e){box.textContent=e.message}
+}
+get('refresh').onclick=refreshDrafts
+get('saveFile').onclick=()=>downloadText(get('current').textContent)
+detect()
+refreshDrafts()
